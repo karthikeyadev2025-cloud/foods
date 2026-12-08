@@ -51,6 +51,29 @@ with checks(seq, file, what, applied) as (
     (73, '73_payroll.sql', 'overtime, salaries, advances, wages in the books',
          to_regclass('public.wage_payments') is not null),
 
+    (75, '75_receipt_edit.sql', 'correcting a receipt, and deletes that take their money',
+         to_regprocedure('public.unpost_receipt(uuid, text)') is not null
+         and exists (select 1 from pg_trigger where tgname = 'money_doc_deleted'
+                       and tgrelid = 'public.receipts'::regclass)),
+
+    (76, '76_tidy_the_cash_book.sql', 'what the old deletes left in the cash book',
+         -- Nothing left behind: either it was run, or there was nothing to run
+         -- it on. Either way there is nothing to do.
+         not exists (
+           select 1 from account_transactions t
+            left join receipts rc on t.ref_table = 'receipts' and rc.id = t.ref_id
+            left join payments p  on t.ref_table = 'payments' and p.id  = t.ref_id
+            left join purchases pu on t.ref_table = 'purchases' and pu.id = t.ref_id
+            left join cheques c   on t.ref_table = 'cheques'  and c.id  = t.ref_id
+            left join journal_entries j on t.ref_table = 'journal_entries' and j.id = t.ref_id
+            left join account_transfers tr on t.ref_table = 'account_transfers' and tr.id = t.ref_id
+            left join staff_advances sa on t.ref_table = 'staff_advances' and sa.id = t.ref_id
+            where t.ref_table in ('receipts','payments','purchases','cheques',
+                                  'journal_entries','account_transfers','staff_advances')
+              and t.ref_id is not null
+              and rc.id is null and p.id is null and pu.id is null and c.id is null
+              and j.id is null and tr.id is null and sa.id is null)),
+
     (74, '74_settle_the_grown_functions.sql', 'the three grown functions settled',
          -- Right only when staff_list has all eighteen columns AND the payroll
          -- tables are in the backup list, which is what db/74 guarantees.

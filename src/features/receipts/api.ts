@@ -43,6 +43,12 @@ export function getReceiptAllocations(id: string): Promise<ReceiptAllocationRow[
 }
 
 export interface ReceiptHeaderInput {
+  /**
+   * Correcting a receipt already taken (db/75). It keeps its number and its
+   * date of entry; everything it posted — the cheque, the cash book, the
+   * allocations, the journal — is taken back off the books and written again.
+   */
+  id?: string;
   customer_id: string;
   receipt_date: string;
   narration: string | null;

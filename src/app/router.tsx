@@ -153,6 +153,7 @@ export const router = createRouter([
             { path: 'receipts', element: <ReceiptsPage /> },
             { path: 'receipts/new', element: <ReceiptNewPage /> },
             { path: 'receipts/:id', element: <ReceiptViewPage /> },
+            { path: 'receipts/:id/edit', element: <ReceiptNewPage editing /> },
           ]),
           guarded('payments', [
             { path: 'payments', element: <PaymentsPage /> },

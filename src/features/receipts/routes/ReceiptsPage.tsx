@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, Plus, Trash2 } from 'lucide-react';
+import { Download, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Field } from '@/components/Field';
@@ -93,7 +93,15 @@ export function ReceiptsPage() {
 interface ModeLine { key: string; mode_id: string; amount: string; reference: string; cheque_date: string; bank_name: string }
 let seq = 0;
 
-export function ReceiptNewPage() {
+/**
+ * Take a receipt, or correct one already taken.
+ *
+ * The same screen either way: a correction is not a different kind of entry,
+ * it is the same entry with the figures put right, and giving it a second
+ * screen would mean two sets of allocation arithmetic to keep in step.
+ */
+export function ReceiptNewPage({ editing }: { editing?: boolean }) {
+  const { id: editId } = useParams();
   const perms = usePermissions();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -106,18 +114,29 @@ export function ReceiptNewPage() {
   const [manual, setManual] = useState(false);
   const open = useQuery({ queryKey: ['invoices', 'open', customer?.id], queryFn: () => listOpenInvoices(customer?.id ?? ''), enabled: Boolean(customer?.id) });
 
+  const existing = useQuery({ queryKey: ['receipts', 'one', editId], queryFn: () => getReceipt(editId ?? ''), enabled: Boolean(editing && editId) });
+  const existingLines = useQuery({ queryKey: ['receipts', 'lines', editId], queryFn: () => getReceiptLines(editId ?? ''), enabled: Boolean(editing && editId) });
+  const existingAllocs = useQuery({ queryKey: ['receipts', 'allocs', editId], queryFn: () => getReceiptAllocations(editId ?? ''), enabled: Boolean(editing && editId) });
+  const [loaded, setLoaded] = useState(false);
+
   const openBalanceQuery = useQuery({
-    queryKey: ['customers', 'opening_remaining', customer?.id],
+    queryKey: ['customers', 'opening_remaining', customer?.id, editId ?? null],
     queryFn: async () => {
       if (!customer?.id) return 0;
       const { data: cust } = await supabase.from('customers').select('opening_balance').eq('id', customer.id).single();
       const openBal = toNumber(cust?.opening_balance);
       if (openBal <= 0) return 0;
-      const { data: allocs } = await supabase
+      let q = supabase
         .from('receipt_allocations')
         .select('amount, receipts!inner(customer_id)')
         .is('invoice_id', null)
         .eq('receipts.customer_id', customer.id);
+      // While correcting, this receipt's own allocation is not yet spent: the
+      // database takes it back off the books before re-applying it, so
+      // counting it here would show less opening balance left than there is
+      // and refuse the clerk the figure they already had.
+      if (editing && editId) q = q.neq('receipt_id', editId);
+      const { data: allocs } = await q;
       const paid = (allocs ?? []).reduce((s, a) => s + toNumber(a.amount), 0);
       return Math.max(0, round(openBal - paid, 2));
     },
@@ -125,12 +144,44 @@ export function ReceiptNewPage() {
   });
   const openBalRemaining = openBalanceQuery.data ?? 0;
 
+  /**
+   * Fill the screen from the receipt being corrected, once — a second pass
+   * would overwrite whatever the clerk had already typed.
+   */
   useEffect(() => {
+    if (!editing || loaded) return;
+    const r = existing.data;
+    const ls = existingLines.data;
+    const as = existingAllocs.data;
+    if (!r || !ls || !as) return;
+    setCustomer({ id: r.customer_id, name: r.customer_name } as CustomerRow);
+    setDate(r.receipt_date ?? toISODate());
+    setNarration(r.narration ?? '');
+    setLines(ls.map((l) => ({
+      key: `m${++seq}`,
+      mode_id: l.mode_id ?? '',
+      amount: String(toNumber(l.amount)),
+      reference: l.reference ?? '',
+      cheque_date: '',
+      bank_name: '',
+    })));
+    // Its allocations come back as they were entered, and the screen opens on
+    // the manual tab: a correction that silently re-spread the money over the
+    // oldest bills would undo whoever decided where it went.
+    const spread: Record<string, string> = {};
+    for (const a of as) spread[a.invoice_id ?? 'OPENING'] = String(toNumber(a.amount));
+    setAlloc(spread);
+    setManual(as.length > 0);
+    setLoaded(true);
+  }, [editing, loaded, existing.data, existingLines.data, existingAllocs.data]);
+
+  useEffect(() => {
+    if (editing) return;
     if (modes.data && lines.length === 0) {
       const cash = modes.data.find((m) => m.is_active && m.code.toUpperCase() === 'CASH') ?? modes.data.find((m) => m.is_active);
       if (cash) setLines([{ key: `m${++seq}`, mode_id: cash.id, amount: '', reference: '', cheque_date: '', bank_name: '' }]);
     }
-  }, [modes.data, lines.length]);
+  }, [editing, modes.data, lines.length]);
 
   const total = useMemo(() => round(lines.reduce((s, l) => s + toNumber(l.amount), 0), 2), [lines]);
   const fifo = useMemo(() => {
@@ -176,7 +227,7 @@ export function ReceiptNewPage() {
         ? Object.entries(allocations).filter(([, v]) => v > 0).map(([k, v]) => ({ invoice_id: k === 'OPENING' ? null : k, amount: v }))
         : Object.entries(fifo).filter(([, v]) => v > 0).map(([k, v]) => ({ invoice_id: k === 'OPENING' ? null : k, amount: v }));
       return saveReceipt(
-        { customer_id: customer.id, receipt_date: date, narration: narration || null },
+        { ...(editing && editId ? { id: editId } : {}), customer_id: customer.id, receipt_date: date, narration: narration || null },
         ls.map((l) => ({ mode_id: l.mode_id, amount: toNumber(l.amount), reference: l.reference.trim() || null, cheque_date: l.cheque_date || null, bank_name: l.bank_name.trim() || null })),
         allocList,
       );
@@ -185,17 +236,28 @@ export function ReceiptNewPage() {
       await queryClient.invalidateQueries({ queryKey: ['receipts'] });
       await queryClient.invalidateQueries({ queryKey: ['invoices'] });
       await queryClient.invalidateQueries({ queryKey: ['customers'] });
-      toast({ title: 'Receipt saved' });
+      toast({ title: editing ? 'Receipt corrected' : 'Receipt saved' });
       navigate(`/receipts/${id}`, { replace: true });
     },
     onError: (err) => toastError(err, 'Could not save the receipt'),
   });
 
   if (!perms.canEdit('receipts')) return <CannotEdit verb="record receipts" />;
+  if (editing && (existing.isLoading || existingLines.isLoading || existingAllocs.isLoading)) {
+    return <Spinner label="Loading the receipt…" />;
+  }
 
   return (
     <div className="space-y-4">
-      <PageHeader title="New receipt" actions={<Button asChild variant="ghost" size="sm"><Link to="/receipts">← Receipts</Link></Button>} />
+      <PageHeader
+        title={editing ? `Correct receipt ${existing.data?.receipt_no ?? ''}` : 'New receipt'}
+        description={
+          editing
+            ? 'It keeps its number. What it put in the cash book, against the bills and in the ledger is taken back off and written again from what you enter here.'
+            : undefined
+        }
+        actions={<Button asChild variant="ghost" size="sm"><Link to={editing && editId ? `/receipts/${editId}` : '/receipts'}>← Back</Link></Button>}
+      />
       <Card>
         <CardContent className="grid grid-cols-2 gap-3 pt-4 md:grid-cols-4">
           <Field label="Customer" htmlFor="rc-customer" className="col-span-2">
@@ -290,6 +352,7 @@ export function ReceiptNewPage() {
 
 export function ReceiptViewPage() {
   const { id } = useParams();
+  const perms = usePermissions();
   const receipt = useQuery({ queryKey: ['receipts', 'one', id], queryFn: () => getReceipt(id ?? ''), enabled: Boolean(id) });
   const lines = useQuery({ queryKey: ['receipts', 'lines', id], queryFn: () => getReceiptLines(id ?? ''), enabled: Boolean(id) });
   const allocs = useQuery({ queryKey: ['receipts', 'allocs', id], queryFn: () => getReceiptAllocations(id ?? ''), enabled: Boolean(id) });
@@ -298,7 +361,20 @@ export function ReceiptViewPage() {
   const r = receipt.data;
   return (
     <div className="space-y-4">
-      <PageHeader title={`Receipt ${r.receipt_no}`} description={`${dateDMY(r.receipt_date)} · ${r.customer_name}${r.narration ? ` · ${r.narration}` : ''}`} actions={<Button asChild variant="ghost" size="sm"><Link to="/receipts">← Receipts</Link></Button>} />
+      <PageHeader
+        title={`Receipt ${r.receipt_no}`}
+        description={`${dateDMY(r.receipt_date)} · ${r.customer_name}${r.narration ? ` · ${r.narration}` : ''}`}
+        actions={
+          <span className="flex items-center gap-2">
+            {perms.canEdit('receipts') && (
+              <Button asChild variant="outline" size="sm">
+                <Link to={`/receipts/${r.id}/edit`}><Pencil /> Correct</Link>
+              </Button>
+            )}
+            <Button asChild variant="ghost" size="sm"><Link to="/receipts">← Receipts</Link></Button>
+          </span>
+        }
+      />
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="rounded-md border">
           <Table>

@@ -2,6 +2,7 @@ import { createClient, type PostgrestError } from '@supabase/supabase-js';
 import { getConnection } from '@/lib/config';
 import { enqueueOutbox, isNetworkError, isOnline, OfflineQueuedError, outboxItems, removeOutboxItem, updateOutboxItem } from '@/lib/offline';
 import { assertWritable } from '@/lib/readonly';
+import { isJwtExpired, isJwtExpiredBody, needsRefresh } from '@/lib/session';
 import type { Database } from '@/types/supabase';
 
 type Fns = Database['public']['Functions'];
@@ -77,6 +78,11 @@ export async function queuedRpc<N extends keyof Fns & string>(name: N, args: Fns
     await enqueueOutbox({ fn: name, args: params, label });
     throw new OfflineQueuedError(label);
   }
+  // A bill is typed over several minutes and saved at the end of them. Replace
+  // a token that is about to lapse BEFORE the write rather than discovering it
+  // from a refusal: the retry in authedFetch would cover it, but a save that
+  // never fails in the first place is what the counter should see.
+  await ensureFreshToken();
   const { data, error } = await rawRpc(name, params);
   if (error) {
     if (isNetworkError(error)) {
@@ -108,7 +114,12 @@ export function replayOutbox(): Promise<ReplayResult> {
       if (!error) {
         await removeOutboxItem(item.id);
         result.sent += 1;
-      } else if (isNetworkError(error)) {
+      } else if (isNetworkError(error) || isJwtExpired(error)) {
+        // An expired token must STOP the run, never mark the item failed. An
+        // item carrying `error` is skipped on every later replay, so parking a
+        // real bill there over a token that will be valid again in a second
+        // loses it silently — the worst outcome in this file. authedFetch
+        // normally refreshes before we get here; this is the backstop.
         await updateOutboxItem(item.id, { attempts: item.attempts + 1 });
         result.stopped = true;
         break;
@@ -164,6 +175,73 @@ function freezeWrites<T extends { from: (t: never) => unknown }>(client: T): T {
   return client;
 }
 
+/**
+ * One refresh at a time, however many callers want one.
+ *
+ * Supabase ROTATES the refresh token: spending it returns a new one and voids
+ * the old. Five queries that all notice an expired token at the same instant
+ * and all call refreshSession() therefore spend five different tokens, four of
+ * which are already void by the time they are used — and the session is gone
+ * for good, which looks to the shop like being thrown out at random.
+ *
+ * So the refresh is single-flight: the first caller asks, the rest wait on the
+ * same promise and get the same new token.
+ */
+let refreshing: Promise<string | null> | null = null;
+
+function refreshAccessToken(): Promise<string | null> {
+  refreshing ??= supabase.auth
+    .refreshSession()
+    .then(({ data, error }) => (error ? null : (data.session?.access_token ?? null)))
+    .catch(() => null)
+    .finally(() => {
+      refreshing = null;
+    });
+  return refreshing;
+}
+
+/**
+ * Replace the access token if it is at or near its expiry. Called before a
+ * document is saved, and by the watchdog after the machine wakes.
+ */
+export async function ensureFreshToken(): Promise<void> {
+  const { data } = await supabase.auth.getSession();
+  if (!data.session) return;
+  if (needsRefresh(data.session.expires_at, Date.now())) await refreshAccessToken();
+}
+
+/**
+ * Every request to Supabase, with one retry when the token had expired.
+ *
+ * This sits at the FETCH layer rather than around the save, and that is the
+ * point: the counter's bill goes through an RPC, but a rate change goes through
+ * .from().update(), the outbox replays its own calls, and every screen's reads
+ * go through .select(). All of them expire at the same moment — an hour after
+ * the last refresh — and fixing only the invoice would leave the same red toast
+ * waiting on every other screen.
+ *
+ * The retry calls the global fetch, not this function, so there is exactly one
+ * extra attempt and no way to loop.
+ */
+const authedFetch: typeof fetch = async (input, init) => {
+  const first = await fetch(input, init);
+  if (first.status !== 401) return first;
+
+  // Read a COPY: the caller still needs the original body if this turns out
+  // not to be an expiry.
+  const body = await first.clone().text();
+  if (!isJwtExpiredBody(first.status, body)) return first;
+
+  const token = await refreshAccessToken();
+  // No token means the refresh token is spent or revoked too — a real sign-out,
+  // which must reach the screen rather than be retried into a loop.
+  if (!token) return first;
+
+  const headers = new Headers(init?.headers);
+  headers.set('Authorization', `Bearer ${token}`);
+  return fetch(input, { ...init, headers });
+};
+
 export const supabase = freezeWrites(createClient<Database>(
   connection?.url ?? 'http://localhost:54321',
   connection?.anonKey ?? 'missing-anon-key',
@@ -173,5 +251,6 @@ export const supabase = freezeWrites(createClient<Database>(
       autoRefreshToken: true,
       detectSessionInUrl: true,
     },
+    global: { fetch: authedFetch },
   },
 ));

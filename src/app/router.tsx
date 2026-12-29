@@ -12,6 +12,7 @@ import { LoginPage } from '@/features/auth/routes/LoginPage';
 import { WelcomePage } from '@/features/auth/routes/WelcomePage';
 import { CustomersPage } from '@/features/customers/routes/CustomersPage';
 import { DashboardPage } from '@/features/dashboard/routes/DashboardPage';
+import { HomeRedirect } from './routes/HomeRedirect';
 import { ChallanEditPage, ChallanPrintPage, ChallansPage } from '@/features/documents/routes/ChallansPage';
 import { OrderEditPage, OrdersPage } from '@/features/documents/routes/OrdersPage';
 import { PriceListsPage } from '@/features/documents/routes/PriceListsPage';
@@ -104,7 +105,11 @@ export const router = createRouter([
         path: '/',
         element: <AppShell />,
         children: [
-          { index: true, element: <DashboardPage /> },
+          // Signing in no longer lands on the dashboard (the shop asked):
+          // HomeRedirect sends each person to the first screen their role can
+          // actually work in. The dashboard keeps its own address.
+          { index: true, element: <HomeRedirect /> },
+          { path: 'dashboard', element: <DashboardPage /> },
           guarded('items', [
             { path: 'items', element: <ItemsPage /> },
             { path: 'items/new', element: <ItemEditPage /> },

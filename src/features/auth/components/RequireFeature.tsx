@@ -40,7 +40,7 @@ export function FeatureLocked({ feature }: { feature: FeatureKey }) {
       </p>
       <div className="mt-4 flex gap-2">
         <Button asChild size="sm" variant="outline">
-          <Link to="/">Back to dashboard</Link>
+          <Link to="/">Back to work</Link>
         </Button>
         {perms.canView('setup') && (
           <Button asChild size="sm">

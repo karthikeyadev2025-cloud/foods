@@ -35,7 +35,7 @@ export function RequireModule({ module }: { module: ModuleKey }) {
           permissions.
         </p>
         <Button asChild variant="outline" size="sm">
-          <Link to="/">Back to dashboard</Link>
+          <Link to="/">Back to work</Link>
         </Button>
       </div>
     );

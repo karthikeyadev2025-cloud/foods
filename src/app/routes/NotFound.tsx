@@ -7,7 +7,7 @@ export function NotFound() {
       <h1 className="text-lg font-semibold">Page not found</h1>
       <p className="text-sm text-muted-foreground">There is nothing at this address.</p>
       <Button asChild variant="outline" size="sm">
-        <Link to="/">Back to dashboard</Link>
+        <Link to="/">Back to work</Link>
       </Button>
     </div>
   );

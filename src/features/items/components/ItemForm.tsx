@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ImagePlus, Lock, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { useDebounced } from '@/hooks/use-debounced';
 import { useForm } from 'react-hook-form';
 import { useNavigate } from 'react-router-dom';
 import { Field } from '@/components/Field';
@@ -151,6 +152,27 @@ export function ItemForm({ item }: { item?: ItemRow }) {
     setValue('item_code', suggested.data, { shouldDirty: false });
   }, [isEdit, suggested.data, getValues, setValue]);
 
+  /**
+   * Is the code in the box already somebody else's?
+   *
+   * Checked while they type rather than only on save. A clash is normally
+   * found at the end of filling in a whole product, and being told then —
+   * after the rates, the packing and the photo — is the moment the form feels
+   * like it wasted your time. The save still checks, because the answer can
+   * be stale by a second and the unique index in the database is the only
+   * real guarantee; this is just the early word.
+   */
+  const typedCode = normalizeItemCode(watch('item_code') ?? '');
+  const debouncedCode = useDebounced(typedCode);
+  const clash = useQuery({
+    queryKey: ['items', 'code-taken', debouncedCode, item?.id ?? null],
+    queryFn: () => itemCodeExists(debouncedCode, item?.id ?? undefined),
+    enabled: debouncedCode.length > 0,
+  });
+  // Only once the check has caught up with the box: saying "already used"
+  // about the code they have just finished deleting is worse than silence.
+  const codeTaken = clash.data === true && debouncedCode === typedCode;
+
   // Raw and packing materials have no box packing: 1 unit = 1 piece.
   useEffect(() => {
     if (!isFinished) {
@@ -220,8 +242,31 @@ export function ItemForm({ item }: { item?: ItemRow }) {
           <CardTitle>Identity</CardTitle>
         </CardHeader>
         <CardContent className="grid grid-cols-2 gap-3">
-          <Field label="Item code" htmlFor="it-code" error={e.item_code?.message} help={isEdit ? 'Fixed once the product exists.' : 'The next serial, filled in for you. Change it for a repack — 27A, 06A.'}>
-            <Input id="it-code" autoFocus={!isEdit} disabled={isEdit} className="uppercase" {...register('item_code')} />
+          <Field
+            label="Item code"
+            htmlFor="it-code"
+            error={e.item_code?.message}
+            help={
+              codeTaken
+                ? undefined
+                : isEdit
+                  ? 'Changing it changes how this product reads on bills already printed.'
+                  : 'The next serial, filled in for you. Change it for a repack — 27A, 06A.'
+            }
+          >
+            <Input
+              id="it-code"
+              autoFocus={!isEdit}
+              className="uppercase"
+              aria-invalid={codeTaken || undefined}
+              {...register('item_code')}
+            />
+            {codeTaken && (
+              <p role="alert" className="mt-1 text-xs font-medium text-destructive">
+                Duplicate code — {typedCode} already belongs to another product. Use {typedCode}A for a repack, or pick a
+                code nothing else is using.
+              </p>
+            )}
           </Field>
           <Field label="Type" htmlFor="it-type" error={e.type?.message}>
             <NativeSelect id="it-type" {...register('type')}>
@@ -374,7 +419,7 @@ export function ItemForm({ item }: { item?: ItemRow }) {
           </CardContent>
         </Card>
         <div className="flex flex-col gap-2">
-          <Button type="submit" disabled={save.isPending}>
+          <Button type="submit" disabled={save.isPending || codeTaken}>
             {save.isPending ? 'Saving…' : isEdit ? 'Save changes' : 'Add product'}
           </Button>
           <Button type="button" variant="outline" onClick={() => navigate('/items')}>

@@ -46,7 +46,7 @@ export interface NavGroup {
 export const NAV: NavGroup[] = [
   {
     label: 'Overview',
-    items: [{ to: '/', label: 'Dashboard', icon: LayoutDashboard, module: 'dashboard' }],
+    items: [{ to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, module: 'dashboard' }],
   },
   {
     label: 'Masters',

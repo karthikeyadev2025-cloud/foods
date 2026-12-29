@@ -88,12 +88,18 @@ export function CustomerDialog({ customer, onClose }: { customer?: CustomerRow; 
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-2xl">
+      {/*
+        Seventeen fields. On a laptop this dialog is taller than the window,
+        and DialogContent is centred by transform with no scroll of its own, so
+        the Save button used to sit below the bottom edge with no way to reach
+        it. Wider, and allowed to scroll.
+      */}
+      <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-3xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{customer ? 'Edit customer' : 'New customer'}</DialogTitle>
         </DialogHeader>
-        <form onSubmit={form.handleSubmit((v) => save.mutate(v))} className="grid grid-cols-3 gap-3" noValidate>
-          <Field label="Name / company" htmlFor="cu-name" error={e.name?.message} className="col-span-2">
+        <form onSubmit={form.handleSubmit((v) => save.mutate(v))} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3" noValidate>
+          <Field label="Name / company" htmlFor="cu-name" error={e.name?.message} className="sm:col-span-2">
             <Input id="cu-name" autoFocus {...form.register('name')} />
           </Field>
           <Field label="Ledger code" htmlFor="cu-code" error={e.code?.message}>
@@ -148,7 +154,7 @@ export function CustomerDialog({ customer, onClose }: { customer?: CustomerRow; 
               <option value="en">English</option>
             </NativeSelect>
           </Field>
-          <Field label="Address" htmlFor="cu-address" error={e.address?.message} className="col-span-3">
+          <Field label="Address" htmlFor="cu-address" error={e.address?.message} className="sm:col-span-2 lg:col-span-3">
             <Textarea id="cu-address" rows={2} {...form.register('address')} />
           </Field>
           <Field label="Credit limit (₹)" htmlFor="cu-limit" error={e.credit_limit?.message}>
@@ -157,7 +163,7 @@ export function CustomerDialog({ customer, onClose }: { customer?: CustomerRow; 
           <Field label="Opening balance (₹)" htmlFor="cu-ob" error={e.opening_balance?.message} help="Positive = customer owes.">
             <Input id="cu-ob" type="number" step="0.01" className="num" {...form.register('opening_balance')} />
           </Field>
-          <div className="flex flex-col gap-2 pt-5 text-sm">
+          <div className="flex flex-col justify-end gap-2 pb-1 text-sm sm:col-span-2 lg:col-span-1">
             <label htmlFor="cu-wa" className="flex items-center gap-2">
               <Checkbox id="cu-wa" {...form.register('whatsapp_opt_in')} />
               WhatsApp messages OK
@@ -174,9 +180,13 @@ export function CustomerDialog({ customer, onClose }: { customer?: CustomerRow; 
             sits outside the form because it saves on its own, immediately, and
             must not be lost if the form is cancelled.
           */}
-          {customer?.id && <AlsoASupplier customer={customer} />}
+          {customer?.id && (
+            <div className="sm:col-span-2 lg:col-span-3">
+              <AlsoASupplier customer={customer} />
+            </div>
+          )}
 
-          <DialogFooter className="col-span-3 pt-2">
+          <DialogFooter className="sm:col-span-2 lg:col-span-3">
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
@@ -214,12 +224,12 @@ function AlsoASupplier({ customer }: { customer: CustomerRow }) {
 
   if (!perms.isOwner) {
     return customer.supplier_id ? (
-      <p className="col-span-3 text-xs text-muted-foreground">Also a supplier: {customer.supplier_name}. Only the owner can change this.</p>
+      <p className="text-xs text-muted-foreground">Also a supplier: {customer.supplier_name}. Only the owner can change this.</p>
     ) : null;
   }
 
   return (
-    <div className="col-span-3 space-y-1 rounded-md border bg-muted/30 p-2">
+    <div className="space-y-1 rounded-md border bg-muted/30 p-2">
       <Field label="Also a supplier (the shop buys from this party too)" htmlFor="cu-supplier">
         <Combobox<SupplierRow>
           id="cu-supplier"

@@ -1,4 +1,5 @@
 import { currentOrgId } from '@/features/auth/api';
+import { callEdge } from '@/lib/edge';
 import { expectOk, expectOne, expectRows, supabase } from '@/lib/supabase';
 import type { Database } from '@/types/supabase';
 
@@ -197,11 +198,7 @@ export async function createUser(input: CreateUserInput): Promise<Staff> {
     if (!row) throw new Error('Staff member not found after saving');
     return row;
   }
-  const { data, error } = await supabase.functions.invoke<{ staff: { id: string } } | { error: string }>('create-user', {
-    body: input,
-  });
-  if (error) throw error;
-  if (!data || 'error' in data) throw new Error(data?.error ?? 'create-user returned nothing');
+  const data = await callEdge<{ staff: { id: string } }>('create-user', { ...input });
   // The function hands back the staff row as the table has it; the screens
   // want it as staff_list() gives it — role name included, wage masked by the
   // reader's own rights — so it is read back rather than passed through.
@@ -212,11 +209,7 @@ export async function createUser(input: CreateUserInput): Promise<Staff> {
 
 /** New password for another user's login (reset-password edge function; owner, or admin for non-admins). */
 export async function resetPassword(staffId: string, password: string): Promise<void> {
-  const { data, error } = await supabase.functions.invoke<{ ok: true } | { error: string }>('reset-password', {
-    body: { staff_id: staffId, password },
-  });
-  if (error) throw error;
-  if (!data || 'error' in data) throw new Error(data?.error ?? 'reset-password returned nothing');
+  await callEdge<{ ok: true }>('reset-password', { staff_id: staffId, password });
 }
 
 // ------------------------------------------------------------------
@@ -308,11 +301,7 @@ export function listBackups(): Promise<BackupRow[]> {
 }
 export type BackupResult = { backup_id?: string; file_path?: string; size_bytes?: number; pruned?: number; error?: string };
 export async function runBackupNow(): Promise<BackupResult> {
-  const { data, error } = await supabase.functions.invoke<BackupResult>('backup-org', { body: {} });
-  if (error) throw error;
-  if (!data) throw new Error('backup-org returned nothing');
-  if (data.error) throw new Error(data.error);
-  return data;
+  return callEdge<BackupResult>('backup-org');
 }
 /** Five-minute signed link to the private backup file. */
 export async function backupDownloadUrl(filePath: string): Promise<string> {
@@ -376,17 +365,11 @@ export async function restoreFromFile(file: File): Promise<RestoreResult> {
   if (!snapshot || typeof snapshot !== 'object' || !('tables' in snapshot)) {
     throw new Error(`"${file.name}" is not a backup file. Choose the .json file that was downloaded from Backup.`);
   }
-  const { data, error } = await supabase.functions.invoke<RestoreResult | { error: string }>('restore-backup', { body: { snapshot } });
-  if (error) throw error;
-  if (!data || 'error' in data) throw new Error(data?.error ?? 'restore-backup returned nothing');
-  return data;
+  return callEdge<RestoreResult>('restore-backup', { snapshot });
 }
 
 export async function restoreBackup(backupId: string): Promise<RestoreResult> {
-  const { data, error } = await supabase.functions.invoke<RestoreResult | { error: string }>('restore-backup', { body: { backup_id: backupId } });
-  if (error) throw error;
-  if (!data || 'error' in data) throw new Error(data?.error ?? 'restore-backup returned nothing');
-  return data;
+  return callEdge<RestoreResult>('restore-backup', { backup_id: backupId });
 }
 
 export type AuditRow = Database['public']['Functions']['audit_search']['Returns'][number];

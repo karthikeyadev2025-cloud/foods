@@ -1,4 +1,5 @@
 import { currentOrgId } from '@/features/auth/api';
+import { callEdge } from '@/lib/edge';
 import { expectOk, expectRows, supabase } from '@/lib/supabase';
 import type { Database } from '@/types/supabase';
 
@@ -137,9 +138,7 @@ export interface SyncResult {
 
 /** Fetch now rather than waiting for the half-hourly run. */
 export async function syncPunchlyNow(): Promise<SyncResult[]> {
-  const { data, error } = await supabase.functions.invoke<{ synced: SyncResult[]; note?: string } | { error: string }>('punchly-sync', { body: {} });
-  if (error) throw error;
-  if (!data || 'error' in data) throw new Error(data?.error ?? 'punchly-sync returned nothing');
+  const data = await callEdge<{ synced: SyncResult[]; note?: string }>('punchly-sync');
   return data.synced;
 }
 

@@ -1,4 +1,4 @@
-import { supabase } from '@/lib/supabase';
+import { callEdge } from '@/lib/edge';
 
 /**
  * Hey Nikki from the browser. The API key never comes here: the app only queues rows in
@@ -51,9 +51,7 @@ export interface DrainResult {
 
 /** Ask the edge function to send whatever the queue allows now (switch, quiet hours, cap). */
 export async function sendQueuedNow(): Promise<DrainResult> {
-  const { data, error } = await supabase.functions.invoke<{ results: DrainResult[] } | { error: string }>('nikki-send', { body: {} });
-  if (error) throw error;
-  if (!data || 'error' in data) throw new Error(data?.error ?? 'nikki-send returned nothing');
+  const data = await callEdge<{ results: DrainResult[] }>('nikki-send');
   return data.results[0] ?? { org_id: '', claimed: 0, sent: 0, failed: 0, skipped_reason: 'no organisation' };
 }
 
@@ -67,9 +65,7 @@ export interface ReminderRunResult {
 
 /** Run every active reminder rule now and send; what pg_cron does at 10:00. */
 export async function runRemindersNow(): Promise<{ runs: ReminderRunResult[]; sends: DrainResult[] }> {
-  const { data, error } = await supabase.functions.invoke<{ runs: ReminderRunResult[]; sends: DrainResult[] } | { error: string }>('run-reminders', { body: {} });
-  if (error) throw error;
-  if (!data || 'error' in data) throw new Error(data?.error ?? 'run-reminders returned nothing');
+  const data = await callEdge<{ runs: ReminderRunResult[]; sends: DrainResult[] }>('run-reminders');
   return data;
 }
 
